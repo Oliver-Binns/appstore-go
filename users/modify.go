@@ -23,8 +23,9 @@ func Modify(c networking.HTTPClient, ctx context.Context, rawURL string, id stri
 	requestObject.Data.Id = id
 	requestObject.Data.Type = openapi.UserUpdateRequestDataTypeUsers
 	requestObject.Data.Attributes = &openapi.UserUpdateAttributes{
-		AllAppsVisible:      ptr.PtrOrNil(user.AllAppsVisible),
-		ProvisioningAllowed: ptr.PtrOrNil(user.ProvisioningAllowed),
+		// Sent even when false: omitting them leaves the user's current value unchanged.
+		AllAppsVisible:      &user.AllAppsVisible,
+		ProvisioningAllowed: &user.ProvisioningAllowed,
 		Roles:               ptr.SlicePtrOrNil(user.Roles),
 	}
 	requestObject.Data.Relationships = userUpdateRelationships(user.VisibleAppIDs, user.AllAppsVisible)
