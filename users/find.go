@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/oliver-binns/appstore-go/internal/ptr"
 	"github.com/oliver-binns/appstore-go/networking"
@@ -12,6 +13,9 @@ import (
 
 // maxVisibleApps is the largest page size the API allows for included visibleApps.
 const maxVisibleApps = 50
+
+// maxPageSize is the largest page size App Store Connect accepts for collection requests.
+const maxPageSize = 200
 
 func FindByEmail(c networking.HTTPClient, ctx context.Context, rawURL string, email string) (*User, error) {
 	user, err := findActiveUserByEmail(c, ctx, rawURL, email)
@@ -27,11 +31,15 @@ func findActiveUserByEmail(c networking.HTTPClient, ctx context.Context, rawURL 
 		return nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
+	// The username filter also matches partial values, so request the largest
+	// page and pick the exact match.
 	filters := []string{email}
 	include := []openapi.UsersGetCollectionParamsInclude{openapi.UsersGetCollectionParamsIncludeVisibleApps}
+	limit := maxPageSize
 	resp, err := client.UsersGetCollectionWithResponse(ctx, &openapi.UsersGetCollectionParams{
 		FilterUsername:   &filters,
 		Include:          &include,
+		Limit:            &limit,
 		LimitVisibleApps: ptr.PtrOrNil(maxVisibleApps),
 	})
 	if err != nil {
@@ -44,21 +52,28 @@ func findActiveUserByEmail(c networking.HTTPClient, ctx context.Context, rawURL 
 		return nil, fmt.Errorf("failed to decode response")
 	}
 
-	listResponse := resp.JSON200
-	if len(listResponse.Data) == 0 {
+	var match *openapi.User
+	for i := range resp.JSON200.Data {
+		attrs := resp.JSON200.Data[i].Attributes
+		if attrs != nil && attrs.Username != nil && strings.EqualFold(*attrs.Username, email) {
+			match = &resp.JSON200.Data[i]
+			break
+		}
+	}
+	if match == nil {
 		return nil, nil
 	}
 
 	return &User{
-		ID:                  listResponse.Data[0].Id,
-		FirstName:           ptr.Deref(listResponse.Data[0].Attributes.FirstName),
-		LastName:            ptr.Deref(listResponse.Data[0].Attributes.LastName),
-		Username:            ptr.Deref(listResponse.Data[0].Attributes.Username),
-		Roles:               ptr.Deref(listResponse.Data[0].Attributes.Roles),
-		AllAppsVisible:      ptr.Deref(listResponse.Data[0].Attributes.AllAppsVisible),
-		ProvisioningAllowed: ptr.Deref(listResponse.Data[0].Attributes.ProvisioningAllowed),
+		ID:                  match.Id,
+		FirstName:           ptr.Deref(match.Attributes.FirstName),
+		LastName:            ptr.Deref(match.Attributes.LastName),
+		Username:            ptr.Deref(match.Attributes.Username),
+		Roles:               ptr.Deref(match.Attributes.Roles),
+		AllAppsVisible:      ptr.Deref(match.Attributes.AllAppsVisible),
+		ProvisioningAllowed: ptr.Deref(match.Attributes.ProvisioningAllowed),
 		HasAcceptedInvite:   true,
-		VisibleAppIDs:       visibleAppIDs(listResponse.Data[0].Relationships),
+		VisibleAppIDs:       visibleAppIDs(match.Relationships),
 	}, nil
 }
 
@@ -68,11 +83,15 @@ func findInvitationByEmail(c networking.HTTPClient, ctx context.Context, rawURL 
 		return nil, fmt.Errorf("failed to create client: %w", err)
 	}
 
+	// The email filter also matches partial values, so request the largest
+	// page and pick the exact match.
 	filters := []string{email}
 	include := []openapi.UserInvitationsGetCollectionParamsInclude{openapi.UserInvitationsGetCollectionParamsIncludeVisibleApps}
+	limit := maxPageSize
 	resp, err := client.UserInvitationsGetCollectionWithResponse(ctx, &openapi.UserInvitationsGetCollectionParams{
 		FilterEmail:      &filters,
 		Include:          &include,
+		Limit:            &limit,
 		LimitVisibleApps: ptr.PtrOrNil(maxVisibleApps),
 	})
 	if err != nil {
@@ -85,20 +104,27 @@ func findInvitationByEmail(c networking.HTTPClient, ctx context.Context, rawURL 
 		return nil, fmt.Errorf("failed to decode response")
 	}
 
-	listResponse := resp.JSON200
-	if len(listResponse.Data) == 0 {
+	var match *openapi.UserInvitation
+	for i := range resp.JSON200.Data {
+		attrs := resp.JSON200.Data[i].Attributes
+		if attrs != nil && attrs.Email != nil && strings.EqualFold(string(*attrs.Email), email) {
+			match = &resp.JSON200.Data[i]
+			break
+		}
+	}
+	if match == nil {
 		return nil, nil
 	}
 
 	return &User{
-		ID:                  listResponse.Data[0].Id,
-		FirstName:           ptr.Deref(listResponse.Data[0].Attributes.FirstName),
-		LastName:            ptr.Deref(listResponse.Data[0].Attributes.LastName),
-		Username:            string(ptr.Deref(listResponse.Data[0].Attributes.Email)),
-		Roles:               ptr.Deref(listResponse.Data[0].Attributes.Roles),
-		AllAppsVisible:      ptr.Deref(listResponse.Data[0].Attributes.AllAppsVisible),
-		ProvisioningAllowed: ptr.Deref(listResponse.Data[0].Attributes.ProvisioningAllowed),
+		ID:                  match.Id,
+		FirstName:           ptr.Deref(match.Attributes.FirstName),
+		LastName:            ptr.Deref(match.Attributes.LastName),
+		Username:            string(ptr.Deref(match.Attributes.Email)),
+		Roles:               ptr.Deref(match.Attributes.Roles),
+		AllAppsVisible:      ptr.Deref(match.Attributes.AllAppsVisible),
+		ProvisioningAllowed: ptr.Deref(match.Attributes.ProvisioningAllowed),
 		HasAcceptedInvite:   false,
-		VisibleAppIDs:       visibleAppIDs(listResponse.Data[0].Relationships),
+		VisibleAppIDs:       visibleAppIDs(match.Relationships),
 	}, nil
 }
