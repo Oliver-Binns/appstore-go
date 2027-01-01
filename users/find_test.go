@@ -23,9 +23,9 @@ func TestFindByEmail_MakesRequest(t *testing.T) {
 
 	assert.Equal(t, 2, len(httpClient.Requests))
 	assert.Equal(t, "GET", httpClient.Requests[0].Method)
-	assert.Equal(t, "https://example.com/v1/users?filter%5Busername%5D=mail%40oliverbinns.co.uk&include=visibleApps&limit%5BvisibleApps%5D=50", httpClient.Requests[0].URL.String())
+	assert.Equal(t, "https://example.com/v1/users?filter%5Busername%5D=mail%40oliverbinns.co.uk&limit=200&include=visibleApps&limit%5BvisibleApps%5D=50", httpClient.Requests[0].URL.String())
 	assert.Equal(t, "GET", httpClient.Requests[1].Method)
-	assert.Equal(t, "https://example.com/v1/userInvitations?filter%5Bemail%5D=mail%40oliverbinns.co.uk&include=visibleApps&limit%5BvisibleApps%5D=50", httpClient.Requests[1].URL.String())
+	assert.Equal(t, "https://example.com/v1/userInvitations?filter%5Bemail%5D=mail%40oliverbinns.co.uk&limit=200&include=visibleApps&limit%5BvisibleApps%5D=50", httpClient.Requests[1].URL.String())
 }
 
 func TestFindByEmail_ReturnsErrorIfNon200Returned(t *testing.T) {
@@ -137,7 +137,7 @@ func TestFindByEmail_ReturnsAllVisibleAppsBeyondDefaultPageSize(t *testing.T) {
 		"data": [{
 			"type": "users",
 			"id": "abcd",
-			"attributes": {},
+			"attributes": {"username": "mail@oliverbinns.co.uk"},
 			"relationships": {"visibleApps": {"data": [` + strings.Join(refs, ",") + `]}}
 		}],
 		"links": {}
@@ -148,4 +148,152 @@ func TestFindByEmail_ReturnsAllVisibleAppsBeyondDefaultPageSize(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Len(t, user.VisibleAppIDs, 12)
 	assert.Contains(t, httpClient.Requests[0].URL.RawQuery, "limit%5BvisibleApps%5D=50")
+}
+
+func TestFindByEmail_IgnoresPartialUsernameMatches(t *testing.T) {
+	httpClient := &mocknetworking.MockHTTPClient{
+		Responses: []mocknetworking.MockHTTPResponse{
+			{Body: `{
+				"data": [
+					{
+						"type": "users",
+						"id": "partial",
+						"attributes": {"username": "dam@example.com"}
+					},
+					{
+						"type": "users",
+						"id": "exact",
+						"attributes": {"username": "an@example.com"}
+					}
+				],
+				"links": {}
+			}`},
+			{Body: `{"data": [], "links": {}}`},
+		},
+	}
+
+	user, err := FindByEmail(httpClient, context.Background(), "https://example.com", "an@example.com")
+
+	assert.NoError(t, err)
+	if assert.NotNil(t, user) {
+		assert.Equal(t, "exact", user.ID)
+		assert.True(t, user.HasAcceptedInvite)
+	}
+}
+
+func TestFindByEmail_ReturnsNilWhenUsernameOnlyPartiallyMatches(t *testing.T) {
+	httpClient := &mocknetworking.MockHTTPClient{
+		Responses: []mocknetworking.MockHTTPResponse{
+			{Body: `{
+				"data": [
+					{
+						"type": "users",
+						"id": "partial",
+						"attributes": {"username": "dam@example.com"}
+					}
+				],
+				"links": {}
+			}`},
+			{Body: `{"data": [], "links": {}}`},
+		},
+	}
+
+	user, err := FindByEmail(httpClient, context.Background(), "https://example.com", "an@example.com")
+
+	assert.NoError(t, err)
+	assert.Nil(t, user)
+}
+
+func TestFindByEmail_IgnoresPartialInvitationEmailMatches(t *testing.T) {
+	httpClient := &mocknetworking.MockHTTPClient{
+		Responses: []mocknetworking.MockHTTPResponse{
+			{Body: `{"data": [], "links": {}}`},
+			{Body: `{
+				"data": [
+					{
+						"type": "userInvitations",
+						"id": "partial",
+						"attributes": {"email": "dam@example.com"}
+					},
+					{
+						"type": "userInvitations",
+						"id": "exact",
+						"attributes": {"email": "an@example.com"}
+					}
+				],
+				"links": {}
+			}`},
+		},
+	}
+
+	user, err := FindByEmail(httpClient, context.Background(), "https://example.com", "an@example.com")
+
+	assert.NoError(t, err)
+	if assert.NotNil(t, user) {
+		assert.Equal(t, "exact", user.ID)
+		assert.False(t, user.HasAcceptedInvite)
+	}
+}
+
+func TestFindByEmail_ReturnsNilWhenInvitationEmailOnlyPartiallyMatches(t *testing.T) {
+	httpClient := &mocknetworking.MockHTTPClient{
+		Responses: []mocknetworking.MockHTTPResponse{
+			{Body: `{"data": [], "links": {}}`},
+			{Body: `{
+				"data": [
+					{
+						"type": "userInvitations",
+						"id": "partial",
+						"attributes": {"email": "dam@example.com"}
+					}
+				],
+				"links": {}
+			}`},
+		},
+	}
+
+	user, err := FindByEmail(httpClient, context.Background(), "https://example.com", "an@example.com")
+
+	assert.NoError(t, err)
+	assert.Nil(t, user)
+}
+
+func TestFindByEmail_MatchesEmailCaseInsensitively(t *testing.T) {
+	httpClient := &mocknetworking.MockHTTPClient{
+		Responses: []mocknetworking.MockHTTPResponse{
+			{Body: `{
+				"data": [
+					{
+						"type": "users",
+						"id": "exact",
+						"attributes": {"username": "An@Example.com"}
+					}
+				],
+				"links": {}
+			}`},
+			{Body: `{"data": [], "links": {}}`},
+		},
+	}
+
+	user, err := FindByEmail(httpClient, context.Background(), "https://example.com", "an@example.com")
+
+	assert.NoError(t, err)
+	if assert.NotNil(t, user) {
+		assert.Equal(t, "exact", user.ID)
+	}
+}
+
+func TestFindByEmail_RequestsLargestUserPageSize(t *testing.T) {
+	httpClient := &mocknetworking.MockHTTPClient{
+		Responses: []mocknetworking.MockHTTPResponse{
+			{Body: `{"data": [], "links": {}}`},
+			{Body: `{"data": [], "links": {}}`},
+		},
+	}
+
+	_, _ = FindByEmail(httpClient, context.Background(), "https://example.com", "an@example.com")
+
+	assert.Len(t, httpClient.Requests, 2)
+	assert.Contains(t, httpClient.Requests[0].URL.RawQuery, "limit=200")
+	assert.Contains(t, httpClient.Requests[1].URL.RawQuery, "limit=200")
 }
