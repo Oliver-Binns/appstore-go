@@ -31,6 +31,26 @@ func TestModifyUser_MakesRequest(t *testing.T) {
 	assert.JSONEq(t, `{"data":{"id":"abcd1234-5678-90ab-cdef-1234567890ab","type":"users","attributes":{"allAppsVisible":true,"provisioningAllowed":true}}}`, bodyString)
 }
 
+func TestModifyUser_SendsFalseValues(t *testing.T) {
+	httpClient := mocknetworking.MockHTTPClientWith200Response(`{"data":{"type":"users","id":"abcd1234-5678-90ab-cdef-1234567890ab","attributes":{}}}`)
+
+	_, _ = Modify(
+		httpClient, context.Background(), "https://example.com", "abcd1234-5678-90ab-cdef-1234567890ab",
+		User{
+			AllAppsVisible:      false,
+			ProvisioningAllowed: false,
+			VisibleAppIDs:       []string{"123456"},
+		},
+	)
+
+	assert.Equal(t, len(httpClient.Requests), 1)
+
+	bodyBytes, err := io.ReadAll(httpClient.Requests[0].Body)
+	assert.NoError(t, err)
+	bodyString := string(bodyBytes)
+	assert.JSONEq(t, `{"data":{"id":"abcd1234-5678-90ab-cdef-1234567890ab","type":"users","attributes":{"allAppsVisible":false,"provisioningAllowed":false},"relationships":{"visibleApps":{"data":[{"type":"apps","id":"123456"}]}}}}`, bodyString)
+}
+
 func TestModifyUser_ReturnsErrorForEmptyID(t *testing.T) {
 	httpClient := mocknetworking.MockHTTPClientWith200Response(`{}`)
 
